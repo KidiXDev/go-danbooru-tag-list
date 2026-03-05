@@ -22,7 +22,7 @@ func GetAliases(client *resty.Client, baseURL, typ string, minimumCount int) map
 	for page < 1001 {
 		url := fmt.Sprintf("%s&page=%d", baseURL, page)
 
-		var data []map[string]interface{}
+		var data []map[string]any
 		resp, err := client.R().SetResult(&data).Get(url)
 		if err != nil {
 			color.Red("Error: %v", err)
