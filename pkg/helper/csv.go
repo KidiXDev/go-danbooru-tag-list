@@ -2,60 +2,62 @@ package helper
 
 import (
 	"encoding/csv"
-	"fmt"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/fatih/color"
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/types"
+	"github.com/schollz/progressbar/v3"
 )
 
 func WriteToCSV(tags map[string]types.Tag, filename, excluded, dashes string, kaomojis []string) {
-	fmt.Println("writing to file")
+	color.White("  -> Creating file %s", filename)
 	file, err := os.Create(filename)
 	if err != nil {
-		fmt.Printf("Error creating file: %v\n", err)
+		color.Red("Error creating file: %v\n", err)
 		return
 	}
-	defer file.Close()
 
 	writer := csv.NewWriter(file)
-	defer writer.Flush()
 
+	bar := progressbar.Default(int64(len(tags)), "Writing tags")
 	for _, tag := range tags {
 		if !strings.Contains(excluded, strconv.Itoa(tag.Category)) {
 			writer.Write([]string{tag.Name, strconv.Itoa(tag.Category), strconv.Itoa(tag.PostCount), tag.Aliases})
 		}
+		bar.Add(1)
 	}
 
-	fmt.Print("\rProcessing underscores... ")
+	writer.Flush()
+	file.Close()
 
 	if dashes == "y" {
-		fmt.Println("Replacing '_' with '-'")
-		file.Close()
+		color.White("\n  -> Replacing '_' with '-'")
 		readFile, err := os.Open(filename)
 		if err != nil {
-			fmt.Printf("Error opening file: %v\n", err)
+			color.Red("Error opening file: %v\n", err)
 			return
 		}
 		reader := csv.NewReader(readFile)
 		records, err := reader.ReadAll()
 		readFile.Close()
 		if err != nil {
-			fmt.Printf("Error reading CSV: %v\n", err)
+			color.Red("Error reading CSV: %v\n", err)
 			return
 		}
 
 		finalFilename := strings.TrimSuffix(filename, "-temp") + ".csv"
 		outFile, err := os.Create(finalFilename)
 		if err != nil {
-			fmt.Printf("Error creating output file: %v\n", err)
+			color.Red("Error creating output file: %v\n", err)
 			return
 		}
 		defer outFile.Close()
 		outWriter := csv.NewWriter(outFile)
 		defer outWriter.Flush()
 
+		replaceBar := progressbar.Default(int64(len(records)), "Processing underscores")
 		for _, record := range records {
 			if len(record) > 0 && !Contains(kaomojis, record[0]) {
 				record[0] = strings.ReplaceAll(record[0], "_", "-")
@@ -64,10 +66,11 @@ func WriteToCSV(tags map[string]types.Tag, filename, excluded, dashes string, ka
 				}
 			}
 			outWriter.Write(record)
+			replaceBar.Add(1)
 		}
 		os.Remove(filename)
 		filename = finalFilename
 	}
 
-	fmt.Printf("\rData has been written to %s\n", filename)
+	color.Green("\nData has been successfully written to %s", filename)
 }

@@ -1,42 +1,49 @@
 package exec
 
 import (
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"time"
 
+	"github.com/fatih/color"
+	"github.com/go-resty/resty/v2"
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/types"
+	"github.com/schollz/progressbar/v3"
 )
 
-func GetAliases(client *http.Client, baseURL, typ string, minimumCount int) map[string][]types.Alias {
+func GetAliases(client *resty.Client, baseURL, typ string, minimumCount int) map[string][]types.Alias {
 	aliases := make(map[string][]types.Alias)
+
+	bar := progressbar.NewOptions(-1,
+		progressbar.OptionSetDescription("Fetching aliases pages"),
+		progressbar.OptionShowCount(),
+		progressbar.OptionClearOnFinish(),
+	)
+
 	page := 1
 	for page < 1001 {
 		url := fmt.Sprintf("%s&page=%d", baseURL, page)
-		resp, err := client.Get(url)
-		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			time.Sleep(5 * time.Second)
-			continue
-		}
-		if resp.StatusCode != 200 {
-			fmt.Printf("Couldn't reach server, Status: %d. Retrying in 5 seconds\n", resp.StatusCode)
-			time.Sleep(5 * time.Second)
-			continue
-		}
+
 		var data []map[string]interface{}
-		json.NewDecoder(resp.Body).Decode(&data)
-		resp.Body.Close()
-		if len(data) == 0 {
-			fmt.Printf("No more data found at page %d. Stopping.\n", page)
+		resp, err := client.R().SetResult(&data).Get(url)
+		if err != nil {
+			color.Red("Error: %v", err)
 			break
 		}
+		if resp.StatusCode() != 200 {
+			color.Red("Couldn't reach server, Status: %d.", resp.StatusCode())
+			break
+		}
+
+		if len(data) == 0 {
+			break
+		}
+
+		shouldStop := false
 		for _, item := range data {
 			if typ == "e" {
 				postCount := int(item["post_count"].(float64))
 				if postCount < minimumCount {
-					goto completeAliases
+					shouldStop = true
+					break
 				}
 			}
 			consequent := item["consequent_name"].(string)
@@ -45,11 +52,14 @@ func GetAliases(client *http.Client, baseURL, typ string, minimumCount int) map[
 				CreatedAt:      item["created_at"].(string),
 			})
 		}
-		fmt.Printf("\rFetching aliases... Page %d", page)
-		time.Sleep(100 * time.Millisecond)
+
+		bar.Add(1)
+		if shouldStop {
+			break
+		}
 		page++
 	}
-completeAliases:
-	fmt.Printf("\rFetched %d alias groups.                    \n", len(aliases))
+	bar.Close()
+	color.Green("Fetched %d alias groups.", len(aliases))
 	return aliases
 }

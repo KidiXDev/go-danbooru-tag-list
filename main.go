@@ -1,62 +1,150 @@
 package main
 
 import (
-	"bufio"
-	"encoding/json"
-	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/huh"
+	"github.com/fatih/color"
+	"github.com/go-resty/resty/v2"
 	"github.com/kidixdev/go-danbooru-tag-list/internal/exec"
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/helper"
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/types"
+	"github.com/schollz/progressbar/v3"
+	"github.com/spf13/cobra"
+)
+
+const (
+	baseURL  = "https://danbooru.donmai.us/tags.json?limit=1000&search[hide_empty]=yes&search[is_deprecated]=no&search[order]=count"
+	aliasURL = "https://danbooru.donmai.us/tag_aliases.json?commit=Search&limit=1000&search[order]=tag_count"
 )
 
 func main() {
-	var skip = flag.Bool("skip", false, "skip CLI input and use defaults")
-	flag.Parse()
+	var skip bool
+	var csvFilename string
+	var minimumCount int
+	var dashes string
+	var exclude string
+	var dateStr string
 
-	scanner := bufio.NewScanner(os.Stdin)
+	cobra.MousetrapHelpText = ""
 
-	csvFilename := fmt.Sprintf("danbooru_%s.csv", time.Now().Format("060102"))
-	minimumCount := 50
-	dashes := "n"
-	exclude := ""
-	dateStr := ""
+	rootCmd := &cobra.Command{
+		Use:   "go-danbooru-tag-list",
+		Short: "Fetch and export Danbooru tags to CSV",
+		Run: func(cmd *cobra.Command, args []string) {
+			run(skip, csvFilename, minimumCount, dashes, exclude, dateStr)
+		},
+	}
 
-	if !*skip {
-		fmt.Print("Output filename: ")
-		scanner.Scan()
-		input := strings.TrimSpace(scanner.Text())
-		if input != "" {
-			csvFilename = input
+	rootCmd.Flags().BoolVar(&skip, "skip", false, "skip CLI input and use defaults")
+	rootCmd.Flags().StringVarP(&csvFilename, "output", "o", "", "Output filename")
+	rootCmd.Flags().IntVarP(&minimumCount, "min-count", "m", 50, "Minimum tag count")
+	rootCmd.Flags().StringVarP(&dashes, "dashes", "d", "n", "replace '_' with '-'? (y/n)")
+	rootCmd.Flags().StringVarP(&exclude, "exclude", "e", "", "categories to exclude (general,artist,copyright,character,post)")
+	rootCmd.Flags().StringVar(&dateStr, "date", "", "Cutoff date (e.g., 2024-09-03)")
+
+	if err := rootCmd.Execute(); err != nil {
+		color.Red(err.Error())
+		os.Exit(1)
+	}
+}
+
+func run(skip bool, csvFilename string, minimumCount int, dashes, exclude, dateStr string) {
+	if csvFilename == "" {
+		csvFilename = fmt.Sprintf("danbooru_%s.csv", time.Now().Format("060102"))
+	}
+
+	if !skip {
+		var (
+			csvFilenameInput string
+			minCountInput    string = strconv.Itoa(minimumCount)
+			dashesInput      bool
+			excludeInput     []string
+			dateInput        string = dateStr
+		)
+
+		if strings.ToLower(dashes) == "y" || strings.ToLower(dashes) == "true" {
+			dashesInput = true
 		}
 
-		fmt.Print("Minimum tag count (> 50 is preferable): ")
-		scanner.Scan()
-		minimumCountStr := strings.TrimSpace(scanner.Text())
-		if mc, err := strconv.Atoi(minimumCountStr); err == nil && mc != 0 {
+		if strings.Contains(exclude, "general") {
+			excludeInput = append(excludeInput, "general")
+		}
+		if strings.Contains(exclude, "artist") {
+			excludeInput = append(excludeInput, "artist")
+		}
+		if strings.Contains(exclude, "copyright") {
+			excludeInput = append(excludeInput, "copyright")
+		}
+		if strings.Contains(exclude, "character") {
+			excludeInput = append(excludeInput, "character")
+		}
+		if strings.Contains(exclude, "post") {
+			excludeInput = append(excludeInput, "post")
+		}
+
+		form := huh.NewForm(
+			huh.NewGroup(
+				huh.NewInput().
+					Title("Output filename").
+					Placeholder(csvFilename).
+					Value(&csvFilenameInput),
+			),
+			huh.NewGroup(
+				huh.NewInput().
+					Title("Minimum tag count").
+					Value(&minCountInput),
+			),
+			huh.NewGroup(
+				huh.NewConfirm().
+					Title("Replace '_' with '-'?").
+					Value(&dashesInput),
+			),
+			huh.NewGroup(
+				huh.NewMultiSelect[string]().
+					Title("Categories to exclude").
+					Options(
+						huh.NewOption("general", "general"),
+						huh.NewOption("artist", "artist"),
+						huh.NewOption("copyright", "copyright"),
+						huh.NewOption("character", "character"),
+						huh.NewOption("post", "post"),
+					).
+					Value(&excludeInput),
+			),
+			huh.NewGroup(
+				huh.NewInput().
+					Title("Cutoff date").
+					Description("ex: 2024-09-03 for september 3rd 2024. [default: today]").
+					Value(&dateInput),
+			),
+		)
+
+		err := form.Run()
+		if err != nil {
+			color.Red("Error: %v", err)
+			os.Exit(1)
+		}
+
+		if csvFilenameInput != "" {
+			csvFilename = csvFilenameInput
+		}
+		if mc, err := strconv.Atoi(minCountInput); err == nil && mc != 0 {
 			minimumCount = mc
 		}
-
-		fmt.Print("replace '_' with '-'? (often better for prompt following) (Y/n): ")
-		scanner.Scan()
-		d := strings.ToLower(strings.TrimSpace(scanner.Text()))
-		if d == "y" {
+		if dashesInput {
 			dashes = "y"
+		} else {
+			dashes = "n"
 		}
-
-		fmt.Print("enter categories to exclude: (general,artist,copyright,character,post) (press enter for none): \n")
-		scanner.Scan()
-		exclude = strings.TrimSpace(scanner.Text())
-
-		fmt.Print("Enter cutoff date. ex: 2024-09-03 for september 3rd 2024.: ")
-		scanner.Scan()
-		dateStr = strings.TrimSpace(scanner.Text())
+		exclude = strings.Join(excludeInput, ",")
+		if dateInput != "" {
+			dateStr = dateInput
+		}
 	}
 
 	if dashes == "y" {
@@ -78,10 +166,10 @@ func main() {
 	var maxDate time.Time
 	if dateStr != "" {
 		maxDate, _ = time.Parse("2006-01-02", dateStr[:10])
-		fmt.Printf("Using date: %s\n", maxDate)
+		color.Green("Using date: %s", maxDate.Format("2006-01-02"))
 	} else {
 		maxDate = time.Now()
-		fmt.Printf("Using todays date: %s\n", maxDate)
+		color.Green("Using todays date: %s", maxDate.Format("2006-01-02"))
 	}
 
 	excluded := ""
@@ -110,70 +198,72 @@ func main() {
 		csvFilename += ".csv"
 	}
 
-	baseURL := "https://danbooru.donmai.us/tags.json?limit=1000&search[hide_empty]=yes&search[is_deprecated]=no&search[order]=count"
-	aliasURL := "https://danbooru.donmai.us/tag_aliases.json?commit=Search&limit=1000&search[order]=tag_count"
-
-	client := &http.Client{}
+	client := resty.New().SetRetryCount(3).SetRetryWaitTime(5 * time.Second)
 
 	danTags := make(map[string]types.Tag)
 	var danAliases map[string][]types.Alias
 
-	// Fetch tags
-	fmt.Print("Fetching tags... ")
+	color.Cyan("\nFetching tags...")
+	bar := progressbar.NewOptions(-1,
+		progressbar.OptionSetDescription("Fetching pages"),
+		progressbar.OptionShowCount(),
+		progressbar.OptionClearOnFinish(),
+	)
+
 	page := 1
 	for page < 1001 {
 		url := fmt.Sprintf("%s&page=%d", baseURL, page)
-		resp, err := client.Get(url)
-		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			time.Sleep(5 * time.Second)
-			continue
-		}
-		if resp.StatusCode != 200 {
-			fmt.Printf("Couldn't reach server, Status: %d. Retrying in 5 seconds\n", resp.StatusCode)
-			time.Sleep(5 * time.Second)
-			continue
-		}
+
 		var data []map[string]interface{}
-		json.NewDecoder(resp.Body).Decode(&data)
-		resp.Body.Close()
-		if len(data) == 0 {
-			fmt.Printf("No more data found at page %d. Stopping.\n", page)
+		resp, err := client.R().SetResult(&data).Get(url)
+		if err != nil {
+			color.Red("Error: %v", err)
 			break
 		}
+		if resp.StatusCode() != 200 {
+			color.Red("Couldn't reach server, Status: %d.", resp.StatusCode())
+			break
+		}
+
+		if len(data) == 0 {
+			break
+		}
+
+		shouldStop := false
 		for _, item := range data {
 			postCount := int(item["post_count"].(float64))
 			if postCount < minimumCount {
-				goto complete
+				shouldStop = true
+				break
 			}
 			category := int(item["category"].(float64))
 			if !strings.Contains(excluded, strconv.Itoa(category)) {
-				danTags[item["name"].(string)] = types.Tag{
-					Name:      item["name"].(string),
+				name := item["name"].(string)
+				danTags[name] = types.Tag{
+					Name:      name,
 					Category:  category,
 					PostCount: postCount,
 					CreatedAt: item["created_at"].(string),
 				}
 			}
 		}
-		fmt.Printf("\rFetching tags... Page %d", page)
-		time.Sleep(100 * time.Millisecond)
+
+		bar.Add(1)
+		if shouldStop {
+			break
+		}
 		page++
 	}
-complete:
+	bar.Close()
+	color.Green("Fetched %d tags.", len(danTags))
 
-	fmt.Printf("\rFetched %d tags.                    \n", len(danTags))
-
-	// Get aliases
-	fmt.Print("Fetching aliases... ")
+	color.Cyan("\nFetching aliases...")
 	danAliases = exec.GetAliases(client, aliasURL, "d", minimumCount)
 
-	// Backdate
-	fmt.Print("Backdating... ")
+	color.Cyan("\nBackdating...")
 	exec.Backdate(danTags, danAliases, maxDate)
-	fmt.Println("Done.")
+	color.Green("Done.")
 
-	// Write to CSV
-	fmt.Print("Writing CSV... ")
+	color.Cyan("\nWriting CSV...")
 	helper.WriteToCSV(danTags, csvFilename, excluded, dashes, kaomojis)
 }

@@ -1,15 +1,15 @@
 package exec
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
+	"github.com/fatih/color"
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/types"
 )
 
 func Backdate(tags map[string]types.Tag, aliases map[string][]types.Alias, date time.Time) {
-	fmt.Println("Clearing older aliases")
+	color.White("  -> Clearing older aliases...")
 	filteredAliases := make(map[string][]string)
 	for key, aliasList := range aliases {
 		var kept []string
