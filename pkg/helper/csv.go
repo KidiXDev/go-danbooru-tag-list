@@ -8,7 +8,6 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/types"
-	"github.com/schollz/progressbar/v3"
 )
 
 func WriteToCSV(tags map[string]types.Tag, filename, excluded, dashes string, kaomojis []string) {
@@ -21,13 +20,14 @@ func WriteToCSV(tags map[string]types.Tag, filename, excluded, dashes string, ka
 
 	writer := csv.NewWriter(file)
 
-	bar := progressbar.Default(int64(len(tags)), "Writing tags")
+	bar := NewProgressBar(len(tags), "Writing tags")
 	for _, tag := range tags {
 		if !strings.Contains(excluded, strconv.Itoa(tag.Category)) {
 			writer.Write([]string{tag.Name, strconv.Itoa(tag.Category), strconv.Itoa(tag.PostCount), tag.Aliases})
 		}
 		bar.Add(1)
 	}
+	bar.Finish()
 
 	writer.Flush()
 	file.Close()
@@ -57,7 +57,7 @@ func WriteToCSV(tags map[string]types.Tag, filename, excluded, dashes string, ka
 		outWriter := csv.NewWriter(outFile)
 		defer outWriter.Flush()
 
-		replaceBar := progressbar.Default(int64(len(records)), "Processing underscores")
+		replaceBar := NewProgressBar(len(records), "Replacing underscores")
 		for _, record := range records {
 			if len(record) > 0 && !Contains(kaomojis, record[0]) {
 				record[0] = strings.ReplaceAll(record[0], "_", "-")
@@ -68,6 +68,7 @@ func WriteToCSV(tags map[string]types.Tag, filename, excluded, dashes string, ka
 			outWriter.Write(record)
 			replaceBar.Add(1)
 		}
+		replaceBar.Finish()
 		os.Remove(filename)
 		filename = finalFilename
 	}

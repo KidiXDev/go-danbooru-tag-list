@@ -5,18 +5,14 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/go-resty/resty/v2"
+	"github.com/kidixdev/go-danbooru-tag-list/pkg/helper"
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/types"
-	"github.com/schollz/progressbar/v3"
 )
 
 func GetAliases(client *resty.Client, baseURL, typ string, minimumCount int) map[string][]types.Alias {
 	aliases := make(map[string][]types.Alias)
 
-	bar := progressbar.NewOptions(-1,
-		progressbar.OptionSetDescription("Fetching aliases pages"),
-		progressbar.OptionShowCount(),
-		progressbar.OptionClearOnFinish(),
-	)
+	bar := helper.NewProgressBar(-1, "Pages fetched")
 
 	page := 1
 	for page < 1001 {
@@ -25,10 +21,12 @@ func GetAliases(client *resty.Client, baseURL, typ string, minimumCount int) map
 		var data []map[string]any
 		resp, err := client.R().SetResult(&data).Get(url)
 		if err != nil {
+			bar.Finish()
 			color.Red("Error: %v", err)
 			break
 		}
 		if resp.StatusCode() != 200 {
+			bar.Finish()
 			color.Red("Couldn't reach server, Status: %d.", resp.StatusCode())
 			break
 		}
@@ -59,7 +57,7 @@ func GetAliases(client *resty.Client, baseURL, typ string, minimumCount int) map
 		}
 		page++
 	}
-	bar.Close()
+	bar.Finish()
 	color.Green("Fetched %d alias groups.", len(aliases))
 	return aliases
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/kidixdev/go-danbooru-tag-list/internal/exec"
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/helper"
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/types"
-	"github.com/schollz/progressbar/v3"
 	"github.com/spf13/cobra"
 )
 
@@ -166,10 +165,10 @@ func run(skip bool, csvFilename string, minimumCount int, dashes, exclude, dateS
 	var maxDate time.Time
 	if dateStr != "" {
 		maxDate, _ = time.Parse("2006-01-02", dateStr[:10])
-		color.Green("Using date: %s", maxDate.Format("2006-01-02"))
+		color.Green("Cutoff date: %s", maxDate.Format("2006-01-02"))
 	} else {
 		maxDate = time.Now()
-		color.Green("Using todays date: %s", maxDate.Format("2006-01-02"))
+		color.Green("Cutoff date: %s (today)", maxDate.Format("2006-01-02"))
 	}
 
 	excluded := ""
@@ -203,12 +202,8 @@ func run(skip bool, csvFilename string, minimumCount int, dashes, exclude, dateS
 	danTags := make(map[string]types.Tag)
 	var danAliases map[string][]types.Alias
 
-	color.Cyan("\nFetching tags...")
-	bar := progressbar.NewOptions(-1,
-		progressbar.OptionSetDescription("Fetching pages"),
-		progressbar.OptionShowCount(),
-		progressbar.OptionClearOnFinish(),
-	)
+	color.Cyan("\n[1/4] Fetch tags")
+	bar := helper.NewProgressBar(-1, "Pages fetched")
 
 	page := 1
 	for page < 1001 {
@@ -217,10 +212,12 @@ func run(skip bool, csvFilename string, minimumCount int, dashes, exclude, dateS
 		var data []map[string]interface{}
 		resp, err := client.R().SetResult(&data).Get(url)
 		if err != nil {
+			bar.Finish()
 			color.Red("Error: %v", err)
 			break
 		}
 		if resp.StatusCode() != 200 {
+			bar.Finish()
 			color.Red("Couldn't reach server, Status: %d.", resp.StatusCode())
 			break
 		}
@@ -254,16 +251,16 @@ func run(skip bool, csvFilename string, minimumCount int, dashes, exclude, dateS
 		}
 		page++
 	}
-	bar.Close()
+	bar.Finish()
 	color.Green("Fetched %d tags.", len(danTags))
 
-	color.Cyan("\nFetching aliases...")
+	color.Cyan("\n[2/4] Fetch aliases")
 	danAliases = exec.GetAliases(client, aliasURL, "d", minimumCount)
 
-	color.Cyan("\nBackdating...")
+	color.Cyan("\n[3/4] Apply cutoff date")
 	exec.Backdate(danTags, danAliases, maxDate)
 	color.Green("Done.")
 
-	color.Cyan("\nWriting CSV...")
+	color.Cyan("\n[4/4] Export CSV")
 	helper.WriteToCSV(danTags, csvFilename, excluded, dashes, kaomojis)
 }
