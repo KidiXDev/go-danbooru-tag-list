@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/helper"
 	"github.com/kidixdev/go-danbooru-tag-list/pkg/types"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 const (
@@ -36,6 +39,10 @@ func main() {
 		Short: "Fetch and export Danbooru tags to CSV",
 		Run: func(cmd *cobra.Command, args []string) {
 			run(skip, csvFilename, minimumCount, dashes, exclude, dateStr)
+			if !skip && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+				fmt.Fprint(color.Output, "\nPress Enter to close...")
+				_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+			}
 		},
 	}
 
@@ -144,6 +151,26 @@ func run(skip bool, csvFilename string, minimumCount int, dashes, exclude, dateS
 		if dateInput != "" {
 			dateStr = dateInput
 		}
+	}
+
+	if term.IsTerminal(int(os.Stdout.Fd())) {
+		fmt.Fprint(color.Output, "\x1b[?25l")
+		interrupt := make(chan os.Signal, 1)
+		done := make(chan struct{})
+		signal.Notify(interrupt, os.Interrupt)
+		go func() {
+			select {
+			case <-interrupt:
+				fmt.Fprint(color.Output, "\r\x1b[2K\x1b[?25h\nCancelled.\n")
+				os.Exit(130)
+			case <-done:
+			}
+		}()
+		defer func() {
+			signal.Stop(interrupt)
+			close(done)
+			fmt.Fprint(color.Output, "\x1b[?25h")
+		}()
 	}
 
 	if dashes == "y" {
